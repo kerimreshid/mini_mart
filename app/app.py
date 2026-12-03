@@ -179,6 +179,11 @@ from app.security import (
     decode_access_token
 )
 
+
+
+
+
+
 StockMovementResponse
 
 oauth2_scheme = OAuth2PasswordBearer(
@@ -190,6 +195,11 @@ oauth2_scheme = OAuth2PasswordBearer(
 async def lifespan(app: FastAPI):
     Base.metadata.create_all(bind=engine)
     yield
+
+app = FastAPI(lifespan=lifespan)
+
+
+
 
 
 def get_current_user(
@@ -224,7 +234,31 @@ def get_current_user(
 
 
 
-app = FastAPI(lifespan=lifespan)
+
+def require_admin(
+    current_user: models.User = Depends(get_current_user)
+):
+    if current_user.role != "admin":
+        raise HTTPException(
+            status_code=403,
+            detail="Admin access required"
+        )
+
+    return current_user
+
+
+
+@app.get("/auth/admin-check")
+def admin_check(
+    current_user: models.User = Depends(require_admin)
+):
+    return {
+        "message": "Admin access granted",
+        "username": current_user.username,
+        "role": current_user.role
+    }
+
+
 
 
 
