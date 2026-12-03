@@ -155,7 +155,8 @@ from fastapi import FastAPI, Depends, HTTPException, status,Query
 from contextlib import asynccontextmanager
 from sqlalchemy.orm import Session
 from app import schema
-from app.schema import ProductCreate,ProductResponse,ProductUpdate,StockRestock,StockCorrection,StockMovementResponse,SaleItemCreate,SaleResponse,SaleCreate,SaleItemResponse,CustomerResponse,CustomerUpdate,CustomerCreate,CustomerStatusUpdate,StaffUserResponse
+from app.schema import ProductCreate,ProductResponse,ProductUpdate,StockRestock,StockCorrection,StockMovementResponse,SaleItemCreate,SaleResponse,SaleCreate,SaleItemResponse,CustomerResponse,CustomerUpdate,CustomerCreate,CustomerStatusUpdate,StaffUserResponse,StaffCreate
+from app.security import hash_password
 
 from decimal import Decimal
 from app import models  
@@ -190,13 +191,6 @@ oauth2_scheme = OAuth2PasswordBearer(
     tokenUrl="/auth/login"
 )
 
-
-@asynccontextmanager
-async def lifespan(app: FastAPI):
-    Base.metadata.create_all(bind=engine)
-    yield
-
-app = FastAPI(lifespan=lifespan)
 
 
 
@@ -233,10 +227,16 @@ def get_current_user(
     return user
 
 
+def require_staff(
+    current_user: models.User = Depends(get_current_user)
+):
+    return current_user
+
+
 
 
 def require_admin(
-    current_user: models.User = Depends(get_current_user)
+    current_user: models.User = Depends(require_staff)
 ):
     if current_user.role != "admin":
         raise HTTPException(
@@ -245,6 +245,64 @@ def require_admin(
         )
 
     return current_user
+
+
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    Base.metadata.create_all(bind=engine)
+    yield
+
+app = FastAPI(lifespan=lifespan)
+
+
+
+@app.post(
+    "/staff",
+    response_model=schema.UserResponse,
+    status_code=201
+)
+def create_staff(
+    staff_data: schema.StaffCreate,
+    db: Session = Depends(get_db),
+    current_admin: models.User = Depends(require_admin)
+):
+    # 1. Check whether the username already exists
+    existing_user = db.query(models.User).filter(
+        models.User.username == staff_data.username
+    ).first()
+
+    if existing_user:
+        raise HTTPException(
+            status_code=409,
+            detail="Username already exists"
+        )
+
+    # 2. Create the new cashier account
+    new_staff = models.User(
+        username=staff_data.username,
+        hashed_password=hash_password(staff_data.password),
+        role="cashier",
+        is_active=True
+    )
+
+    # 3. Save the account to PostgreSQL
+    db.add(new_staff)
+    db.commit()
+    db.refresh(new_staff)
+
+    # 4. Return the safe user information
+    return new_staff
+
+
+@app.get("/auth/staff-check")
+def staff_check(
+    current_user: models.User = Depends(require_staff)
+):
+    return {
+        "message": "Staff access granted",
+        "username": current_user.username,
+        "role": current_user.role
+    }
 
 
 
