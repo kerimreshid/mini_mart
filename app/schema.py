@@ -148,8 +148,8 @@ class TokenResponse(BaseModel):
 
 
 class StaffUserResponse(BaseModel):
-    id: int
-    username: str
+    id:int
+    user_name: str
     role: str
     is_active: bool
     created_at: datetime | None = None
