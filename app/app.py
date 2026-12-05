@@ -418,7 +418,8 @@ def get_products(
     skip: int = Query(default=0, ge=0),
     limit: int = Query(default=10, ge=1, le=100),
 
-    db: Session = Depends(get_db)
+    db: Session = Depends(get_db),
+    current_user: models.User = Depends(require_staff)
 ):
     query = db.query(models.Product)
 
@@ -504,7 +505,8 @@ def get_sales(
 )
 def get_product_movements(
     product_id: int,
-    db: Session = Depends(get_db)
+    db: Session = Depends(get_db),
+    current_user: models.User = Depends(require_staff)
 ):
     product = db.query(models.Product).filter(
         models.Product.id == product_id
@@ -532,7 +534,7 @@ def get_product_movements(
 # GET ONE PRODUCT
 
 @app.get("/products/{product_id}", response_model=ProductResponse)
-def get_product(product_id: int, db: Session = Depends(get_db)):
+def get_product(product_id: int, db: Session = Depends(get_db), current_user: models.User = Depends(require_staff)):
     product = db.query(models.Product).filter(
         models.Product.id == product_id,
         models.Product.is_active == True
@@ -729,7 +731,8 @@ def create_sale(
 )
 def create_product(
     product: ProductCreate,
-    db: Session = Depends(get_db)
+    db: Session = Depends(get_db),
+    current_user: models.User = Depends(require_admin)
 ):
     new_product = models.Product(**product.model_dump())
 
@@ -745,7 +748,8 @@ def create_product(
 @app.post("/customers", response_model=CustomerResponse, status_code=201)
 def create_customer(
     customer_data: CustomerCreate,
-    db: Session = Depends(get_db)
+    db: Session = Depends(get_db),
+    current_user: models.User = Depends(require_staff)
 ):
     customer = models.Customer(**customer_data.model_dump())
 
@@ -764,7 +768,8 @@ def create_customer(
 )
 def create_customers_bulk(
     customers_data: list[CustomerCreate],
-    db: Session = Depends(get_db)
+    db: Session = Depends(get_db),
+    current_user: models.User = Depends(require_admin)
 ):
     # Step 1: Check the number of customers
     if not customers_data or len(customers_data) > 50:
@@ -801,7 +806,8 @@ def get_customers(
     search: str | None = None,
     skip: int = 0,
     limit: int = 20,
-    db: Session = Depends(get_db)
+    db: Session = Depends(get_db),
+    current_user: models.User = Depends(require_staff)
 ):
     query = db.query(models.Customer).filter(models.Customer.is_active == True)
 
@@ -815,7 +821,11 @@ def get_customers(
 
 
 @app.get("/customers/{customer_id}", response_model=CustomerResponse)
-def get_customer(customer_id: int, db: Session = Depends(get_db)):
+def get_customer(
+    customer_id: int,
+    db: Session = Depends(get_db),
+    current_user: models.User = Depends(require_staff)
+):
     customer = db.query(models.Customer).filter(
         models.Customer.id == customer_id
     ).first()
@@ -831,7 +841,8 @@ def get_customer(customer_id: int, db: Session = Depends(get_db)):
 def upload_product_image(
     product_id: int,
     file: UploadFile = File(...),
-    db: Session = Depends(get_db)
+    db: Session = Depends(get_db),
+    current_user: models.User = Depends(require_admin)
 ):
     # Find the product
     product = db.query(models.Product).filter(
@@ -907,7 +918,8 @@ def upload_product_image(
 )
 def create_products_bulk(
     products: list[schema.ProductCreate],
-    db: Session = Depends(get_db)
+    db: Session = Depends(get_db),
+    current_user: models.User = Depends(require_admin)
 ):
     if not products:
         raise HTTPException(
@@ -937,7 +949,8 @@ def create_products_bulk(
 def restock_product(
     product_id: int,
     stock_data: StockRestock,
-    db: Session = Depends(get_db)
+    db: Session = Depends(get_db),
+    current_user: models.User = Depends(require_admin)
 ):
     product = db.query(models.Product).filter(
         models.Product.id == product_id
@@ -986,7 +999,8 @@ def restock_product(
 )
 def get_low_stock_products(
     threshold: int = Query(default=10, ge=0),
-    db: Session = Depends(get_db)
+    db: Session = Depends(get_db),
+    current_user: models.User = Depends(require_staff)
 ):
     products = db.query(models.Product).filter(
         models.Product.is_active.is_(True),
@@ -1004,7 +1018,8 @@ def get_low_stock_products(
 def update_product(
     product_id: int,
     updated_product: ProductCreate,
-    db: Session = Depends(get_db)
+    db: Session = Depends(get_db),
+    current_user: models.User = Depends(require_admin)
 ):
     product = db.query(models.Product).filter(
         models.Product.id == product_id
@@ -1031,7 +1046,8 @@ def update_product(
 def update_customer(
     customer_id: int,
     customer_data: CustomerUpdate,
-    db: Session = Depends(get_db)
+    db: Session = Depends(get_db),
+    current_user: models.User = Depends(require_admin)
 ):
     customer = db.query(models.Customer).filter(
         models.Customer.id == customer_id
@@ -1055,7 +1071,8 @@ def update_customer(
 def update_customer_status(
     customer_id: int,
     status_data: CustomerStatusUpdate,
-    db: Session = Depends(get_db)
+    db: Session = Depends(get_db),
+    current_user: models.User = Depends(require_admin)
 ):
     customer = db.query(models.Customer).filter(
         models.Customer.id == customer_id
@@ -1083,7 +1100,8 @@ def update_customer_status(
 def patch_product(
     product_id: int,
     updated_data: ProductUpdate,
-    db: Session = Depends(get_db)
+    db: Session = Depends(get_db),
+    current_user: models.User = Depends(require_admin)
 ):
     
     product = db.query(models.Product).filter(
@@ -1115,7 +1133,8 @@ def patch_product(
 def correct_product_stock(
     product_id: int,
     stock_data: StockCorrection,
-    db: Session = Depends(get_db)
+    db: Session = Depends(get_db),
+    current_user: models.User = Depends(require_admin)
 ):
     product = db.query(models.Product).filter(
         models.Product.id == product_id
@@ -1169,7 +1188,8 @@ def correct_product_stock(
 @app.delete("/products/{product_id}")
 def delete_product(
     product_id: int,
-    db: Session = Depends(get_db)
+    db: Session = Depends(get_db),
+    current_user: models.User = Depends(require_admin)
 ):
     product = db.query(models.Product).filter(
         models.Product.id == product_id
@@ -1193,7 +1213,8 @@ def delete_product(
 @app.delete("/customers/{customer_id}")
 def delete_customer(
     customer_id: int,
-    db: Session = Depends(get_db)
+    db: Session = Depends(get_db),
+    current_user: models.User = Depends(require_admin)
 ):
     # Find customer
     customer = db.query(models.Customer).filter(
@@ -1229,7 +1250,8 @@ def delete_customer(
 
 @app.delete("/customers")
 def delete_all_customers(
-    db: Session = Depends(get_db)
+    db: Session = Depends(get_db),
+    current_user: models.User = Depends(require_admin)
 ):
     # Check whether any customer is linked to a sale
     sale = db.query(models.Sale).filter(
