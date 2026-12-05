@@ -231,6 +231,7 @@ def get_current_user(
 #     current_user: models.User = Depends(get_current_user)
 # ):
 #     return current_user
+
 def require_staff(
     current_user: models.User = Depends(get_current_user)
 ):
@@ -484,8 +485,10 @@ def get_products(
 def get_sales(
     skip: int = Query(default=0, ge=0),
     limit: int = Query(default=10, ge=1, le=100),
-    db: Session = Depends(get_db)
+    db: Session = Depends(get_db),
+    current_user: models.User = Depends(require_staff)
 ):
+
     sales = db.query(models.Sale).order_by(
         models.Sale.created_at.desc(),
         models.Sale.id.desc()
@@ -551,7 +554,8 @@ def get_product(product_id: int, db: Session = Depends(get_db)):
 )
 def get_sale(
     sale_id: int,
-    db: Session = Depends(get_db)
+    db: Session = Depends(get_db),
+    current_user: models.User = Depends(require_staff)
 ):
     sale = db.query(models.Sale).filter(
         models.Sale.id == sale_id
@@ -574,7 +578,8 @@ def get_sale(
 )
 def create_sale(
     sale_data: SaleCreate,
-    db: Session = Depends(get_db)
+    db: Session = Depends(get_db),
+    current_user: models.User = Depends(require_staff)
 ):
     try:
         # Step 0: Validate customer (if provided).
