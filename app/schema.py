@@ -127,13 +127,13 @@ class CustomerResponse(BaseModel):
 
 
 
-class UserResponse(BaseModel):
-    id: int
-    username: str
-    role: str
-    is_active: bool
+# class UserResponse(BaseModel):
+#     id: int
+#     username: str
+#     role: str
+#     is_active: bool
 
-    model_config = ConfigDict(from_attributes=True)
+#     model_config = ConfigDict(from_attributes=True)
 
 
 class TokenResponse(BaseModel):
@@ -141,14 +141,31 @@ class TokenResponse(BaseModel):
     token_type: str
 
 
+class LoginTokenResponse(BaseModel):
+    access_token: str
+    refresh_token: str
+    token_type: str
+
+
+class RefreshTokenRequest(BaseModel):
+    refresh_token: str = Field(min_length=1)
+
+
+
+
 class StaffUserResponse(BaseModel):
-    id:int
-    user_name: str
+    id: int
+    user_name: str = Field(
+        validation_alias="username",
+        serialization_alias="user_name"
+    )
     role: str
     is_active: bool
     created_at: datetime | None = None
 
     model_config = ConfigDict(from_attributes=True)
+
+
 
 
 class StaffCreate(BaseModel):
