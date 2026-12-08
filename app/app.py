@@ -173,14 +173,13 @@ from fastapi.security import (
 )
 
 from jwt.exceptions import InvalidTokenError
-
 from app.security import (
     verify_password,
     create_access_token,
-    decode_access_token
+    create_refresh_token,
+    decode_access_token,
+    decode_refresh_token
 )
-
-
 
 
 
@@ -254,24 +253,13 @@ def require_admin(
         )
 
     return current_user
-def require_staff(
-    current_user: models.User = Depends(get_current_user)
-):
-    return current_user
 
 
+# def require_staff(
+#     current_user: models.User = Depends(get_current_user)
+# ):
+#     return current_user
 
-
-def require_admin(
-    current_user: models.User = Depends(require_staff)
-):
-    if current_user.role != "admin":
-        raise HTTPException(
-            status_code=403,
-            detail="Admin access required"
-        )
-
-    return current_user
 
 
 @asynccontextmanager
@@ -285,7 +273,7 @@ app = FastAPI(lifespan=lifespan)
 
 @app.post(
     "/staff",
-    response_model=schema.UserResponse,
+    response_model=schema.StaffUserResponse,
     status_code=201
 )
 def create_staff(
@@ -352,17 +340,18 @@ def home():
     return {"message": "Welcome to MiniMart API!"}
 
 
-@app.post("/auth/login")
+@app.post(
+    "/auth/login",
+    response_model=schema.LoginTokenResponse
+)
 def login(
     form_data: OAuth2PasswordRequestForm = Depends(),
     db: Session = Depends(get_db)
 ):
-    # Find the staff user
     user = db.query(models.User).filter(
         models.User.username == form_data.username
     ).first()
 
-    # Check username and password
     if user is None or not verify_password(
         form_data.password,
         user.hashed_password
@@ -373,22 +362,72 @@ def login(
             headers={"WWW-Authenticate": "Bearer"}
         )
 
-    # Reject inactive users
     if not user.is_active:
         raise HTTPException(
             status_code=403,
             detail="This account is inactive"
         )
 
-    # Create JWT access token
     access_token = create_access_token(
+        data={"sub": user.username}
+    )
+
+    refresh_token = create_refresh_token(
         data={"sub": user.username}
     )
 
     return {
         "access_token": access_token,
+        "refresh_token": refresh_token,
         "token_type": "bearer"
     }
+
+
+
+@app.post(
+    "/auth/refresh",
+    response_model=schema.TokenResponse
+)
+def refresh_access_token(
+    token_data: schema.RefreshTokenRequest,
+    db: Session = Depends(get_db)
+):
+    try:
+        payload = decode_refresh_token(
+            token_data.refresh_token
+        )
+
+        username = payload.get("sub")
+
+        if not isinstance(username, str) or not username:
+            raise InvalidTokenError("Invalid token subject")
+
+    except InvalidTokenError:
+        raise HTTPException(
+            status_code=401,
+            detail="Invalid or expired refresh token",
+            headers={"WWW-Authenticate": "Bearer"}
+        )
+
+    user = db.query(models.User).filter(
+        models.User.username == username
+    ).first()
+
+    if user is None or not user.is_active:
+        raise HTTPException(
+            status_code=401,
+            detail="Invalid or expired refresh token"
+        )
+
+    new_access_token = create_access_token(
+        data={"sub": user.username}
+    )
+
+    return {
+        "access_token": new_access_token,
+        "token_type": "bearer"
+    }
+
 
 
 
@@ -400,6 +439,7 @@ def get_my_account(
     current_user: models.User = Depends(get_current_user)
 ):
     return current_user
+
 
 
 @app.get("/products", response_model=list[ProductResponse])
