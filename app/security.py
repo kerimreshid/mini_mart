@@ -7,7 +7,7 @@ import jwt
 from dotenv import load_dotenv
 from datetime import datetime, timedelta, timezone
 from pwdlib import PasswordHash
-
+from jwt.exceptions import InvalidTokenError
 
 load_dotenv()
 
@@ -21,7 +21,7 @@ if not SECRET_KEY:
 
 ALGORITHM = "HS256"
 ACCESS_TOKEN_EXPIRE_MINUTES = 30
-
+REFRESH_TOKEN_EXPIRE_HOURS = 3
 
 def hash_password(password: str):
     return password_hash.hash(password)
@@ -34,18 +34,59 @@ def verify_password(password: str, hashed_password: str):
 def create_access_token(data: dict):
     to_encode = data.copy()
 
-    expire = datetime.now(timezone.utc) + timedelta(
-        minutes=ACCESS_TOKEN_EXPIRE_MINUTES
+    to_encode.update({
+        "type": "access",
+        "exp": datetime.now(timezone.utc) + timedelta(
+            minutes=ACCESS_TOKEN_EXPIRE_MINUTES
+        )
+    })
+
+    return jwt.encode(
+        to_encode,
+        SECRET_KEY,
+        algorithm=ALGORITHM
     )
 
-    to_encode.update({"exp": expire})
 
-    return jwt.encode(to_encode, SECRET_KEY, algorithm=ALGORITHM)
+def create_refresh_token(data: dict):
+    to_encode = data.copy()
 
+    to_encode.update({
+        "type": "refresh",
+        "exp": datetime.now(timezone.utc) + timedelta(
+            hours=REFRESH_TOKEN_EXPIRE_HOURS
+        )
+    })
+
+    return jwt.encode(
+        to_encode,
+        SECRET_KEY,
+        algorithm=ALGORITHM
+    )
 
 def decode_access_token(token: str):
-    return jwt.decode(
+    payload = jwt.decode(
         token,
         SECRET_KEY,
-        algorithms=[ALGORITHM]
+        algorithms=[ALGORITHM],
+        options={"require": ["exp", "sub"]}
     )
+
+    if payload.get("type") != "access":
+        raise InvalidTokenError("Invalid token type")
+
+    return payload
+
+
+def decode_refresh_token(token: str):
+    payload = jwt.decode(
+        token,
+        SECRET_KEY,
+        algorithms=[ALGORITHM],
+        options={"require": ["exp", "sub"]}
+    )
+
+    if payload.get("type") != "refresh":
+        raise InvalidTokenError("Invalid token type")
+
+    return payload
