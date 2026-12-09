@@ -156,6 +156,7 @@ from contextlib import asynccontextmanager
 from sqlalchemy.orm import Session
 from app import schema
 from app.schema import ProductCreate,ProductResponse,ProductUpdate,StockRestock,StockCorrection,StockMovementResponse,SaleItemCreate,SaleResponse,SaleCreate,SaleItemResponse,CustomerResponse,CustomerUpdate,CustomerCreate,CustomerStatusUpdate,StaffUserResponse,StaffCreate
+
 from app.security import hash_password
 
 from decimal import Decimal
@@ -184,7 +185,6 @@ from app.security import (
 
 
 
-StockMovementResponse
 
 oauth2_scheme = OAuth2PasswordBearer(
     tokenUrl="/auth/login"
