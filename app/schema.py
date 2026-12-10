@@ -1,16 +1,22 @@
 from datetime import datetime
 from typing import Optional
-
+from decimal import Decimal
 from pydantic import BaseModel, Field, ConfigDict
-
+from pydantic import HttpUrl
 
 class ProductCreate(BaseModel):
-    name: str = Field(min_length=2, max_length=100)
-    description: str | None = None
-    category: str
-    price: float = Field(gt=0)
-    stock_quantity: int = Field(ge=0)
+    model_config = ConfigDict(extra="forbid")
 
+    name: str = Field(min_length=2,max_length=100)
+
+    description: str | None = Field(default=None,max_length=500)
+
+    category: str = Field(min_length=2,max_length=50)
+
+    price: Decimal = Field(gt=0,le=Decimal("9999999.99"),max_digits=9,decimal_places=2)
+
+    stock_quantity: int = Field(ge=0,le=999999)
+    
 
 
 class ProductResponse(BaseModel):
@@ -18,7 +24,7 @@ class ProductResponse(BaseModel):
     name: str
     description: str | None
     category: str
-    price: float
+    price: Decimal
     stock_quantity: int
     created_at: datetime | None = None
     is_active: bool
@@ -27,14 +33,32 @@ class ProductResponse(BaseModel):
 
 
 
+# class ProductUpdate(BaseModel):
+#     name: str | None = Field(default=None, min_length=2, max_length=100)
+#     description: str | None = None
+#     category: str | None = Field(default=None, min_length=2, max_length=100)
+#     price: float | None = Field(default=None, gt=0)
+#     stock_quantity: int | None = Field(default=None, ge=0)
+#     is_active: bool | None = None
+#     image_url: str | None = None
+
 class ProductUpdate(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+
     name: str | None = Field(default=None, min_length=2, max_length=100)
-    description: str | None = None
+
     category: str | None = Field(default=None, min_length=2, max_length=100)
-    price: float | None = Field(default=None, gt=0)
-    stock_quantity: int | None = Field(default=None, ge=0)
+
+    description: str | None = Field(default=None,max_length=500)
+
+    price: Decimal | None = Field(default=None,gt=0,le=Decimal("9999999.99"),max_digits=9,decimal_places=2)
+
+    stock_quantity: int | None = Field(default=None,ge=0,le=999999)
+
     is_active: bool | None = None
-    image_url: str | None = None
+
+    image_url: HttpUrl | None = None
 
 
 
@@ -70,10 +94,7 @@ class SaleItemCreate(BaseModel):
 class SaleCreate(BaseModel):
     customer_id: int | None = None
 
-    items: list[SaleItemCreate] = Field(
-        min_length=1,
-        max_length=50
-    )
+    items: list[SaleItemCreate] = Field(min_length=1,max_length=50) 
 
 
 class SaleItemResponse(BaseModel):
@@ -155,10 +176,7 @@ class RefreshTokenRequest(BaseModel):
 
 class StaffUserResponse(BaseModel):
     id: int
-    user_name: str = Field(
-        validation_alias="username",
-        serialization_alias="user_name"
-    )
+    user_name: str = Field( validation_alias="username",serialization_alias="user_name")
     role: str
     is_active: bool
     created_at: datetime | None = None
