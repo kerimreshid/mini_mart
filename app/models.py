@@ -15,6 +15,7 @@ from sqlalchemy.sql import func
 from sqlalchemy.orm import relationship
 
 
+
 class Product(Base):
     __tablename__ = "products"
 
@@ -31,6 +32,7 @@ class Product(Base):
     )
     created_at = Column(DateTime(timezone=True), server_default=func.now())
     image_url = Column(String(500), nullable=True)
+
 
 
 class InventoryMovement(Base):
