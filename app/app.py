@@ -442,6 +442,137 @@ def get_my_account(
 
 
 
+
+
+# CREATE PRODUCT
+@app.post(
+    "/products",
+    response_model=ProductResponse,
+    status_code=status.HTTP_201_CREATED
+)
+def create_product(
+    product: ProductCreate,
+    db: Session = Depends(get_db),
+    current_user: models.User = Depends(require_admin)
+):
+    new_product = models.Product(**product.model_dump())
+
+    db.add(new_product)
+    db.commit()
+    db.refresh(new_product)
+
+    return new_product
+
+
+
+
+@app.post(
+    "/products/bulk",
+    response_model=list[schema.ProductResponse],
+    status_code=201
+)
+def create_products_bulk(
+    products: list[schema.ProductCreate],
+    db: Session = Depends(get_db),
+    current_user: models.User = Depends(require_admin)
+):
+    if not products:
+        raise HTTPException(
+            status_code=400,
+            detail="Product list cannot be empty"
+        )
+
+    new_products = [
+        models.Product(**product.model_dump())
+        for product in products
+    ]
+
+    db.add_all(new_products)
+    db.commit()
+
+    for product in new_products:
+        db.refresh(product)
+
+    return new_products
+
+
+
+
+@app.post("/products/{product_id}/image")
+def upload_product_image(
+    product_id: int,
+    file: UploadFile = File(...),
+    db: Session = Depends(get_db),
+    current_user: models.User = Depends(require_admin)
+):
+    # Find the product
+    product = db.query(models.Product).filter(
+        models.Product.id == product_id
+    ).first()
+
+    if product is None:
+        raise HTTPException(
+            status_code=404,
+            detail="Product not found"
+        )
+
+    # Validate image type
+    allowed_types = [
+        "image/jpeg",
+        "image/png",
+        "image/webp"
+    ]
+
+    if file.content_type not in allowed_types:
+        raise HTTPException(
+            status_code=400,
+            detail="Only JPEG, PNG, and WEBP images are allowed"
+        )
+
+    # Read image data (maximum 5 MB)
+    image_data = file.file.read(5 * 1024 * 1024 + 1)
+
+    if not image_data:
+        raise HTTPException(
+            status_code=400,
+            detail="Uploaded file is empty"
+        )
+
+    if len(image_data) > 5 * 1024 * 1024:
+        raise HTTPException(
+            status_code=400,
+            detail="Image size must not exceed 5 MB"
+        )
+
+    # Upload image to ImageKit
+    try:
+        upload_result = imagekit.files.upload(
+            file=image_data,
+            file_name=f"product-{product_id}-{file.filename}",
+            folder="/products"
+        )
+
+    except Exception as exc:
+        raise HTTPException(
+            status_code=502,
+            detail="Image upload failed"
+        ) from exc
+
+    # Save ImageKit URL in PostgreSQL
+    product.image_url = upload_result.url
+
+    db.commit()
+    db.refresh(product)
+
+    return {
+        "message": "Product image uploaded successfully",
+        "image_url": product.image_url
+    }
+
+
+
+
+
 @app.get("/products", response_model=list[ProductResponse])
 def get_products(
     search: str | None = Query(default=None),
@@ -515,26 +646,25 @@ def get_products(
 
     return products
 
-# GET PRODUCT MOVEMENTS
 
 
-@app.get(
-    "/sales",
-    response_model=list[SaleResponse]
-)
-def get_sales(
-    skip: int = Query(default=0, ge=0),
-    limit: int = Query(default=10, ge=1, le=100),
-    db: Session = Depends(get_db),
-    current_user: models.User = Depends(require_staff)
-):
+# GET ONE PRODUCT
 
-    sales = db.query(models.Sale).order_by(
-        models.Sale.created_at.desc(),
-        models.Sale.id.desc()
-    ).offset(skip).limit(limit).all()
+@app.get("/products/{product_id}", response_model=ProductResponse)
+def get_product(product_id: int, db: Session = Depends(get_db), current_user: models.User = Depends(require_staff)):
+    product = db.query(models.Product).filter(
+        models.Product.id == product_id,
+        models.Product.is_active == True
+    ).first()
 
-    return sales
+    if product is None:
+        raise HTTPException(
+            status_code=404,
+            detail="Product not found"
+        )
+
+    return product
+
 
 
 
@@ -570,13 +700,37 @@ def get_product_movements(
 
 
 
-# GET ONE PRODUCT
 
-@app.get("/products/{product_id}", response_model=ProductResponse)
-def get_product(product_id: int, db: Session = Depends(get_db), current_user: models.User = Depends(require_staff)):
+@app.get(
+    "/inventory/low-stock",
+    response_model=list[ProductResponse]
+)
+def get_low_stock_products(
+    threshold: int = Query(default=10, ge=0),
+    db: Session = Depends(get_db),
+    current_user: models.User = Depends(require_staff)
+):
+    products = db.query(models.Product).filter(
+        models.Product.is_active.is_(True),
+        models.Product.stock_quantity <= threshold
+    ).order_by(
+        models.Product.stock_quantity.asc()
+    ).all()
+
+    return products
+
+
+
+
+@app.put("/products/{product_id}", response_model=ProductResponse)
+def update_product(
+    product_id: int,
+    updated_product: ProductCreate,
+    db: Session = Depends(get_db),
+    current_user: models.User = Depends(require_admin)
+):
     product = db.query(models.Product).filter(
-        models.Product.id == product_id,
-        models.Product.is_active == True
+        models.Product.id == product_id
     ).first()
 
     if product is None:
@@ -585,7 +739,206 @@ def get_product(product_id: int, db: Session = Depends(get_db), current_user: mo
             detail="Product not found"
         )
 
+    for key, value in updated_product.model_dump().items():
+        setattr(product, key, value)
+
+    db.commit()
+    db.refresh(product)
+
     return product
+
+
+
+
+@app.patch("/products/{product_id}", response_model=ProductResponse)
+def patch_product(
+    product_id: int,
+    updated_data: ProductUpdate,
+    db: Session = Depends(get_db),
+    current_user: models.User = Depends(require_admin)
+):
+    
+    product = db.query(models.Product).filter(
+        models.Product.id == product_id
+    ).first()
+
+    if product is None:
+        raise HTTPException(
+            status_code=404,
+            detail="Product not found"
+        )
+
+    update_data = updated_data.model_dump(exclude_unset=True)
+
+
+    for key, value in update_data.items():
+        setattr(product, key, value)
+
+    db.commit()
+    db.refresh(product)
+
+    return product
+
+
+
+
+@app.patch(
+    "/products/{product_id}/stock",
+    response_model=ProductResponse
+)
+def correct_product_stock(
+    product_id: int,
+    stock_data: StockCorrection,
+    db: Session = Depends(get_db),
+    current_user: models.User = Depends(require_admin)
+):
+    product = db.query(models.Product).filter(
+        models.Product.id == product_id
+    ).first()
+
+    if product is None:
+        raise HTTPException(
+            status_code=404,
+            detail="Product not found"
+        )
+
+    previous_quantity = product.stock_quantity
+
+    new_quantity = stock_data.actual_quantity
+
+    if previous_quantity == new_quantity:
+        raise HTTPException(
+            status_code=400,
+            detail="Stock quantity is already correct"
+        )
+
+    quantity_change = new_quantity - previous_quantity
+
+    try:
+        product.stock_quantity = new_quantity
+
+        movement = models.InventoryMovement(
+            product_id=product.id,
+            movement_type="correction",
+            quantity_change=quantity_change,
+            previous_quantity=previous_quantity,
+            new_quantity=new_quantity,
+            reason=stock_data.reason
+        )
+
+        db.add(movement)
+        db.commit()
+        db.refresh(product)
+
+    except Exception:
+        db.rollback()
+        raise HTTPException(
+            status_code=500,
+            detail="Could not complete stock correction"
+        )
+
+    return product
+
+
+
+@app.post(
+    "/products/{product_id}/restock",
+    response_model=ProductResponse
+)
+def restock_product(
+    product_id: int,
+    stock_data: StockRestock,
+    db: Session = Depends(get_db),
+    current_user: models.User = Depends(require_admin)
+):
+    product = db.query(models.Product).filter(
+        models.Product.id == product_id
+    ).first()
+
+    if product is None:
+        raise HTTPException(
+            status_code=404,
+            detail="Product not found"
+        )
+
+    previous_quantity = product.stock_quantity
+
+    new_quantity = previous_quantity + stock_data.quantity
+
+    try:
+        product.stock_quantity = new_quantity
+
+        movement = models.InventoryMovement(
+            product_id=product.id,
+            movement_type="restock",
+            quantity_change=stock_data.quantity,
+            previous_quantity=previous_quantity,
+            new_quantity=new_quantity,
+            reason="Supplier delivery"
+        )
+
+        db.add(movement)
+        db.commit()
+        db.refresh(product)
+
+    except Exception:
+        db.rollback()
+        raise HTTPException(
+            status_code=500,
+            detail="Could not complete stock restocking"
+        )
+
+    return product
+
+
+
+
+@app.delete("/products/{product_id}")
+def delete_product(
+    product_id: int,
+    db: Session = Depends(get_db),
+    current_user: models.User = Depends(require_admin)
+):
+    product = db.query(models.Product).filter(
+        models.Product.id == product_id
+    ).first()
+
+    if product is None:
+        raise HTTPException(
+            status_code=404,
+            detail="Product not found"
+        )
+
+    db.delete(product)
+    db.commit()
+
+    return {
+        "message": "Product deleted successfully"
+    }
+
+
+
+
+
+
+@app.get(
+    "/sales",
+    response_model=list[SaleResponse]
+)
+def get_sales(
+    skip: int = Query(default=0, ge=0),
+    limit: int = Query(default=10, ge=1, le=100),
+    db: Session = Depends(get_db),
+    current_user: models.User = Depends(require_staff)
+):
+
+    sales = db.query(models.Sale).order_by(
+        models.Sale.created_at.desc(),
+        models.Sale.id.desc()
+    ).offset(skip).limit(limit).all()
+
+    return sales
+
 
 
 
@@ -762,25 +1115,6 @@ def create_sale(
             detail="Could not complete the sale"
         )
 
-# CREATE PRODUCT
-@app.post(
-    "/products",
-    response_model=ProductResponse,
-    status_code=status.HTTP_201_CREATED
-)
-def create_product(
-    product: ProductCreate,
-    db: Session = Depends(get_db),
-    current_user: models.User = Depends(require_admin)
-):
-    new_product = models.Product(**product.model_dump())
-
-    db.add(new_product)
-    db.commit()
-    db.refresh(new_product)
-
-    return new_product
-
 
 
 
@@ -876,210 +1210,6 @@ def get_customer(
 
 
 
-@app.post("/products/{product_id}/image")
-def upload_product_image(
-    product_id: int,
-    file: UploadFile = File(...),
-    db: Session = Depends(get_db),
-    current_user: models.User = Depends(require_admin)
-):
-    # Find the product
-    product = db.query(models.Product).filter(
-        models.Product.id == product_id
-    ).first()
-
-    if product is None:
-        raise HTTPException(
-            status_code=404,
-            detail="Product not found"
-        )
-
-    # Validate image type
-    allowed_types = [
-        "image/jpeg",
-        "image/png",
-        "image/webp"
-    ]
-
-    if file.content_type not in allowed_types:
-        raise HTTPException(
-            status_code=400,
-            detail="Only JPEG, PNG, and WEBP images are allowed"
-        )
-
-    # Read image data (maximum 5 MB)
-    image_data = file.file.read(5 * 1024 * 1024 + 1)
-
-    if not image_data:
-        raise HTTPException(
-            status_code=400,
-            detail="Uploaded file is empty"
-        )
-
-    if len(image_data) > 5 * 1024 * 1024:
-        raise HTTPException(
-            status_code=400,
-            detail="Image size must not exceed 5 MB"
-        )
-
-    # Upload image to ImageKit
-    try:
-        upload_result = imagekit.files.upload(
-            file=image_data,
-            file_name=f"product-{product_id}-{file.filename}",
-            folder="/products"
-        )
-
-    except Exception as exc:
-        raise HTTPException(
-            status_code=502,
-            detail="Image upload failed"
-        ) from exc
-
-    # Save ImageKit URL in PostgreSQL
-    product.image_url = upload_result.url
-
-    db.commit()
-    db.refresh(product)
-
-    return {
-        "message": "Product image uploaded successfully",
-        "image_url": product.image_url
-    }
-
-
-
-
-@app.post(
-    "/products/bulk",
-    response_model=list[schema.ProductResponse],
-    status_code=201
-)
-def create_products_bulk(
-    products: list[schema.ProductCreate],
-    db: Session = Depends(get_db),
-    current_user: models.User = Depends(require_admin)
-):
-    if not products:
-        raise HTTPException(
-            status_code=400,
-            detail="Product list cannot be empty"
-        )
-
-    new_products = [
-        models.Product(**product.model_dump())
-        for product in products
-    ]
-
-    db.add_all(new_products)
-    db.commit()
-
-    for product in new_products:
-        db.refresh(product)
-
-    return new_products
-
-
-
-@app.post(
-    "/products/{product_id}/restock",
-    response_model=ProductResponse
-)
-def restock_product(
-    product_id: int,
-    stock_data: StockRestock,
-    db: Session = Depends(get_db),
-    current_user: models.User = Depends(require_admin)
-):
-    product = db.query(models.Product).filter(
-        models.Product.id == product_id
-    ).first()
-
-    if product is None:
-        raise HTTPException(
-            status_code=404,
-            detail="Product not found"
-        )
-
-    previous_quantity = product.stock_quantity
-
-    new_quantity = previous_quantity + stock_data.quantity
-
-    try:
-        product.stock_quantity = new_quantity
-
-        movement = models.InventoryMovement(
-            product_id=product.id,
-            movement_type="restock",
-            quantity_change=stock_data.quantity,
-            previous_quantity=previous_quantity,
-            new_quantity=new_quantity,
-            reason="Supplier delivery"
-        )
-
-        db.add(movement)
-        db.commit()
-        db.refresh(product)
-
-    except Exception:
-        db.rollback()
-        raise HTTPException(
-            status_code=500,
-            detail="Could not complete stock restocking"
-        )
-
-    return product
-
-# the lesson you are giving me less and when i chat repetdly its quickly finished so i want 3 times of  lessons that you are giving me right now and we can track  easily
-
-@app.get(
-    "/inventory/low-stock",
-    response_model=list[ProductResponse]
-)
-def get_low_stock_products(
-    threshold: int = Query(default=10, ge=0),
-    db: Session = Depends(get_db),
-    current_user: models.User = Depends(require_staff)
-):
-    products = db.query(models.Product).filter(
-        models.Product.is_active.is_(True),
-        models.Product.stock_quantity <= threshold
-    ).order_by(
-        models.Product.stock_quantity.asc()
-    ).all()
-
-    return products
-
-
-
-
-@app.put("/products/{product_id}", response_model=ProductResponse)
-def update_product(
-    product_id: int,
-    updated_product: ProductCreate,
-    db: Session = Depends(get_db),
-    current_user: models.User = Depends(require_admin)
-):
-    product = db.query(models.Product).filter(
-        models.Product.id == product_id
-    ).first()
-
-    if product is None:
-        raise HTTPException(
-            status_code=404,
-            detail="Product not found"
-        )
-
-    for key, value in updated_product.model_dump().items():
-        setattr(product, key, value)
-
-    db.commit()
-    db.refresh(product)
-
-    return product
-
-
-
 
 @app.patch("/customers/{customer_id}", response_model=CustomerResponse)
 def update_customer(
@@ -1135,117 +1265,6 @@ def update_customer_status(
     }
 
 
-@app.patch("/products/{product_id}", response_model=ProductResponse)
-def patch_product(
-    product_id: int,
-    updated_data: ProductUpdate,
-    db: Session = Depends(get_db),
-    current_user: models.User = Depends(require_admin)
-):
-    
-    product = db.query(models.Product).filter(
-        models.Product.id == product_id
-    ).first()
-
-    if product is None:
-        raise HTTPException(
-            status_code=404,
-            detail="Product not found"
-        )
-
-    update_data = updated_data.model_dump(exclude_unset=True)
-
-
-    for key, value in update_data.items():
-        setattr(product, key, value)
-
-    db.commit()
-    db.refresh(product)
-
-    return product
-
-
-@app.patch(
-    "/products/{product_id}/stock",
-    response_model=ProductResponse
-)
-def correct_product_stock(
-    product_id: int,
-    stock_data: StockCorrection,
-    db: Session = Depends(get_db),
-    current_user: models.User = Depends(require_admin)
-):
-    product = db.query(models.Product).filter(
-        models.Product.id == product_id
-    ).first()
-
-    if product is None:
-        raise HTTPException(
-            status_code=404,
-            detail="Product not found"
-        )
-
-    previous_quantity = product.stock_quantity
-
-    new_quantity = stock_data.actual_quantity
-
-    if previous_quantity == new_quantity:
-        raise HTTPException(
-            status_code=400,
-            detail="Stock quantity is already correct"
-        )
-
-    quantity_change = new_quantity - previous_quantity
-
-    try:
-        product.stock_quantity = new_quantity
-
-        movement = models.InventoryMovement(
-            product_id=product.id,
-            movement_type="correction",
-            quantity_change=quantity_change,
-            previous_quantity=previous_quantity,
-            new_quantity=new_quantity,
-            reason=stock_data.reason
-        )
-
-        db.add(movement)
-        db.commit()
-        db.refresh(product)
-
-    except Exception:
-        db.rollback()
-        raise HTTPException(
-            status_code=500,
-            detail="Could not complete stock correction"
-        )
-
-    return product
-
-
-
-@app.delete("/products/{product_id}")
-def delete_product(
-    product_id: int,
-    db: Session = Depends(get_db),
-    current_user: models.User = Depends(require_admin)
-):
-    product = db.query(models.Product).filter(
-        models.Product.id == product_id
-    ).first()
-
-    if product is None:
-        raise HTTPException(
-            status_code=404,
-            detail="Product not found"
-        )
-
-    db.delete(product)
-    db.commit()
-
-    return {
-        "message": "Product deleted successfully"
-    }
 
 
 
