@@ -1,161 +1,21 @@
 
 
-# @app.post(
-#     "/sales",
-#     response_model=SaleResponse,
-#     status_code=status.HTTP_201_CREATED
-# )
-# def create_sale(
-#     sale_data: SaleCreate,
-#     db: Session = Depends(get_db)
-# ):
-#     customer = None
+from fastapi import (
+    Body,
+    FastAPI,
+    Depends,
+    HTTPException,
+    status,
+    Query,
+    Path,
+    Body,
+    Form
+)
 
-#     if sale_data.customer_id is not None:
-#         customer = db.query(models.Customer).filter(
-#             models.Customer.id == sale_data.customer_id
-#         ).first()
-
-#     if not customer:
-#         raise HTTPException(
-#             status_code=404,
-#             detail="Customer not found"
-#         )
-
-#     if not customer.is_active:
-#         raise HTTPException(
-#             status_code=409,
-#             detail="Customer is inactive"
-#         )
-#     # Reject repeated product IDs in one sale
-#     product_ids = [
-#         item.product_id for item in sale_data.items
-#     ]
-
-#     if len(product_ids) != len(set(product_ids)):
-#         raise HTTPException(
-#             status_code=422,
-#             detail="A product can only appear once in a sale"
-#         )
-
-#     try:
-#         # Step 1: Find and lock all requested products.
-#         # Lock in sorted order to reduce deadlock risk.
-#         products = {}
-
-#         for product_id in sorted(product_ids):
-#             product = db.query(models.Product).filter(
-#                 models.Product.id == product_id
-#             ).with_for_update().first()
-
-#             if product is None:
-#                 raise HTTPException(
-#                     status_code=404,
-#                     detail=f"Product {product_id} not found"
-#                 )
-
-#             if not product.is_active:
-#                 raise HTTPException(
-#                     status_code=409,
-#                     detail=f"Product {product_id} is inactive"
-#                 )
-
-#             products[product_id] = product
-
-#         # Step 2: Check available stock before changing anything.
-#         for item in sale_data.items:
-#             product = products[item.product_id]
-
-#             if product.stock_quantity < item.quantity:
-#                 raise HTTPException(
-#                     status_code=409,
-#                     detail=(
-#                         f"Insufficient stock for {product.name}. "
-#                         f"Available product amount : {product.stock_quantity}, "
-#                         f"You Requested : {item.quantity}"
-#                     )
-#                 )
-
-#         # Step 3: Create the sale.
-#         sale = models.Sale(total_amount=Decimal("0.00"))
-
-#         db.add(sale)
-#         db.flush()
-
-#         total_amount = Decimal("0.00")
-
-#         # Step 4: Process each product.
-#         for item in sale_data.items:
-#             product = products[item.product_id]
-
-#             previous_quantity = product.stock_quantity
-
-#             new_quantity = previous_quantity - item.quantity
-
-#             unit_price = Decimal(str(product.price))
-
-#             subtotal = unit_price * item.quantity
-
-#             total_amount += subtotal
-
-#             # Reduce product stock.
-#             product.stock_quantity = new_quantity
-
-#             # Create sale item.
-#             sale_item = models.SaleItem(
-#                 sale_id=sale.id,
-#                 product_id=product.id,
-#                 quantity=item.quantity,
-#                 unit_price=unit_price,
-#                 subtotal=subtotal
-#             )
-
-#             db.add(sale_item)
-
-#             # Record inventory movement.
-#             movement = models.InventoryMovement(
-#                 product_id=product.id,
-#                 movement_type="sale",
-#                 quantity_change=-item.quantity,
-#                 previous_quantity=previous_quantity,
-#                 new_quantity=new_quantity,
-#                 reason=f"Sale #{sale.id}"
-#             )
-
-#             db.add(movement)
-
-#         # Step 5: Save the final total.
-#         sale.total_amount = total_amount
-
-#         # Step 6: Commit all changes together.
-#         db.commit()
-
-#         db.refresh(sale)
-
-#         return sale
-
-#     except HTTPException:
-#         db.rollback()
-#         raise
-
-#     except Exception:
-#         db.rollback()
-
-#         raise HTTPException(
-#             status_code=500,
-#             detail="Could not complete the sale"
-#         )
-
-
-
-
-
-
-from fastapi import FastAPI, Depends, HTTPException, status,Query
 from contextlib import asynccontextmanager
 from sqlalchemy.orm import Session
 from app import schema
-from app.schema import ProductCreate,ProductResponse,ProductUpdate,StockRestock,StockCorrection,StockMovementResponse,SaleItemCreate,SaleResponse,SaleCreate,SaleItemResponse,CustomerResponse,CustomerUpdate,CustomerCreate,CustomerStatusUpdate,StaffUserResponse,StaffCreate
+from app.schema import ProductCreate,ProductResponse,ProductUpdate,StockRestock,StockCorrection,StockMovementResponse,SaleItemCreate,SaleResponse,SaleCreate,SaleItemResponse,CustomerResponse,CustomerUpdate,CustomerCreate,CustomerStatusUpdate,StaffUserResponse,StaffCreate,ProductBulkCreate
 
 from app.security import hash_password
 
@@ -168,10 +28,7 @@ from app.imagekit_client import imagekit
 from app.database import Base, engine, get_db
 from app import models
 
-from fastapi.security import (
-    OAuth2PasswordBearer,
-    OAuth2PasswordRequestForm
-)
+from fastapi.security import OAuth2PasswordBearer
 
 from jwt.exceptions import InvalidTokenError
 from app.security import (
@@ -182,7 +39,10 @@ from app.security import (
     decode_refresh_token
 )
 
-
+MAX_DATABASE_ID = 2147483647
+MAX_SEARCH_LENGTH = 100
+MAX_PAGE_SIZE = 100
+MAX_SKIP = 1000000
 
 
 
@@ -339,21 +199,31 @@ def admin_check(
 def home():
     return {"message": "Welcome to MiniMart API!"}
 
-
 @app.post(
     "/auth/login",
     response_model=schema.LoginTokenResponse
 )
 def login(
-    form_data: OAuth2PasswordRequestForm = Depends(),
+    username: str = Form(
+        ...,
+        min_length=3,
+        max_length=100
+    ),
+    password: str = Form(
+        ...,
+        min_length=8,
+        max_length=128
+    ),
     db: Session = Depends(get_db)
 ):
+    username = username.strip()
+
     user = db.query(models.User).filter(
-        models.User.username == form_data.username
+        models.User.username == username
     ).first()
 
     if user is None or not verify_password(
-        form_data.password,
+        password,
         user.hashed_password
     ):
         raise HTTPException(
@@ -381,7 +251,6 @@ def login(
         "refresh_token": refresh_token,
         "token_type": "bearer"
     }
-
 
 
 @app.post(
@@ -472,7 +341,9 @@ def create_product(
     status_code=201
 )
 def create_products_bulk(
-    products: list[schema.ProductCreate],
+    products: list[schema.ProductCreate] = Body(
+    min_length=1,
+    max_length=100),
     db: Session = Depends(get_db),
     current_user: models.User = Depends(require_admin)
 ):
@@ -575,18 +446,18 @@ def upload_product_image(
 
 @app.get("/products", response_model=list[ProductResponse])
 def get_products(
-    search: str | None = Query(default=None),
-    category: str | None = Query(default=None),
-    min_price: float | None = Query(default=None, ge=0),
-    max_price: float | None = Query(default=None, ge=0),
-
+    search: str | None = Query(default=None, max_length=MAX_SEARCH_LENGTH),
+    category: str | None = Query(default=None, min_length=1, max_length=50),
+    min_price: Decimal | None = Query(default=None, ge=0, le=Decimal("9999999.99")),
+    max_price: Decimal | None = Query(default=None, ge=0, le=Decimal("9999999.99")),
+    
     is_active: bool = Query(default=True),
 
     sort_by: Literal["id", "name", "price", "created_at"] = Query(default="id"),
     sort_order: Literal["asc", "desc"] = Query(default="asc"),
 
-    skip: int = Query(default=0, ge=0),
-    limit: int = Query(default=10, ge=1, le=100),
+    skip: int = Query(default=0, ge=0, le=MAX_SKIP),
+    limit: int = Query(default=20, ge=1, le=MAX_PAGE_SIZE),
 
     db: Session = Depends(get_db),
     current_user: models.User = Depends(require_staff)
@@ -651,7 +522,7 @@ def get_products(
 # GET ONE PRODUCT
 
 @app.get("/products/{product_id}", response_model=ProductResponse)
-def get_product(product_id: int, db: Session = Depends(get_db), current_user: models.User = Depends(require_staff)):
+def get_product(product_id: int = Path(gt=0, le=MAX_DATABASE_ID), db: Session = Depends(get_db), current_user: models.User = Depends(require_staff)):
     product = db.query(models.Product).filter(
         models.Product.id == product_id,
         models.Product.is_active == True
@@ -669,11 +540,11 @@ def get_product(product_id: int, db: Session = Depends(get_db), current_user: mo
 
 
 @app.get(
-    "/products/{product_id}/movements",
+    "/products/{product_id}/Movements",
     response_model=list[StockMovementResponse]
 )
 def get_product_movements(
-    product_id: int,
+    product_id: int = Path(gt=0, le=MAX_DATABASE_ID),
     db: Session = Depends(get_db),
     current_user: models.User = Depends(require_staff)
 ):
@@ -706,7 +577,7 @@ def get_product_movements(
     response_model=list[ProductResponse]
 )
 def get_low_stock_products(
-    threshold: int = Query(default=10, ge=0),
+    threshold: int = Query(default=10, ge=0, le=999999),
     db: Session = Depends(get_db),
     current_user: models.User = Depends(require_staff)
 ):
@@ -724,8 +595,9 @@ def get_low_stock_products(
 
 @app.put("/products/{product_id}", response_model=ProductResponse)
 def update_product(
-    product_id: int,
     updated_product: ProductCreate,
+
+    product_id: int= Path(gt=1, le=MAX_DATABASE_ID),
     db: Session = Depends(get_db),
     current_user: models.User = Depends(require_admin)
 ):
@@ -787,8 +659,9 @@ def patch_product(
     response_model=ProductResponse
 )
 def correct_product_stock(
-    product_id: int,
     stock_data: StockCorrection,
+
+    product_id: int= Path(gt=1, le=MAX_DATABASE_ID),
     db: Session = Depends(get_db),
     current_user: models.User = Depends(require_admin)
 ):
@@ -846,8 +719,9 @@ def correct_product_stock(
     response_model=ProductResponse
 )
 def restock_product(
-    product_id: int,
     stock_data: StockRestock,
+
+    product_id: int= Path(gt=1, le=MAX_DATABASE_ID),
     db: Session = Depends(get_db),
     current_user: models.User = Depends(require_admin)
 ):
@@ -895,7 +769,7 @@ def restock_product(
 
 @app.delete("/products/{product_id}")
 def delete_product(
-    product_id: int,
+    product_id: int= Path(gt=1, le=MAX_DATABASE_ID),
     db: Session = Depends(get_db),
     current_user: models.User = Depends(require_admin)
 ):
@@ -916,52 +790,6 @@ def delete_product(
         "message": "Product deleted successfully"
     }
 
-
-
-
-
-
-@app.get(
-    "/sales",
-    response_model=list[SaleResponse]
-)
-def get_sales(
-    skip: int = Query(default=0, ge=0),
-    limit: int = Query(default=10, ge=1, le=100),
-    db: Session = Depends(get_db),
-    current_user: models.User = Depends(require_staff)
-):
-
-    sales = db.query(models.Sale).order_by(
-        models.Sale.created_at.desc(),
-        models.Sale.id.desc()
-    ).offset(skip).limit(limit).all()
-
-    return sales
-
-
-
-
-@app.get(
-    "/sales/{sale_id}",
-    response_model=SaleResponse
-)
-def get_sale(
-    sale_id: int,
-    db: Session = Depends(get_db),
-    current_user: models.User = Depends(require_staff)
-):
-    sale = db.query(models.Sale).filter(
-        models.Sale.id == sale_id
-    ).first()
-
-    if sale is None:
-        raise HTTPException(
-            status_code=404,
-            detail="Sale not found"
-        )
-
-    return sale
 
 
 
@@ -1118,6 +946,53 @@ def create_sale(
 
 
 
+@app.get(
+    "/sales",
+    response_model=list[SaleResponse]
+)
+def get_sales(
+    skip: int = Query(default=0, ge=0, le=MAX_SKIP),
+    limit: int = Query(default=10, ge=1,  le=MAX_PAGE_SIZE),
+    db: Session = Depends(get_db),
+    current_user: models.User = Depends(require_staff)
+):
+
+    sales = db.query(models.Sale).order_by(
+        models.Sale.created_at.desc(),
+        models.Sale.id.desc()
+    ).offset(skip).limit(limit).all()
+
+    return sales
+
+
+
+
+@app.get(
+    "/sales/{sale_id}",
+    response_model=SaleResponse
+)
+def get_sale(
+    sale_id: int= Path(gt=1, le=MAX_DATABASE_ID),
+    db: Session = Depends(get_db),
+    current_user: models.User = Depends(require_staff)
+):
+    sale = db.query(models.Sale).filter(
+        models.Sale.id == sale_id
+    ).first()
+
+    if sale is None:
+        raise HTTPException(
+            status_code=404,
+            detail="Sale not found"
+        )
+
+    return sale
+
+
+
+
+
+
 @app.post("/customers", response_model=CustomerResponse, status_code=201)
 def create_customer(
     customer_data: CustomerCreate,
@@ -1176,9 +1051,9 @@ def create_customers_bulk(
 
 @app.get("/customers", response_model=list[CustomerResponse])
 def get_customers(
-    search: str | None = None,
-    skip: int = 0,
-    limit: int = 20,
+    search: str | None = Query(default=None, max_length=MAX_SEARCH_LENGTH),
+    skip: int = Query(default=0, ge=0, le=MAX_SKIP),
+    limit: int = Query(default=20, ge=1, le=MAX_PAGE_SIZE),
     db: Session = Depends(get_db),
     current_user: models.User = Depends(require_staff)
 ):
@@ -1195,7 +1070,7 @@ def get_customers(
 
 @app.get("/customers/{customer_id}", response_model=CustomerResponse)
 def get_customer(
-    customer_id: int,
+    customer_id: int= Path(gt=1, le=MAX_DATABASE_ID),
     db: Session = Depends(get_db),
     current_user: models.User = Depends(require_staff)
 ):
@@ -1213,8 +1088,8 @@ def get_customer(
 
 @app.patch("/customers/{customer_id}", response_model=CustomerResponse)
 def update_customer(
-    customer_id: int,
     customer_data: CustomerUpdate,
+    customer_id: int= Path(gt=1, le=MAX_DATABASE_ID),
     db: Session = Depends(get_db),
     current_user: models.User = Depends(require_admin)
 ):
@@ -1238,8 +1113,9 @@ def update_customer(
 
 @app.patch("/customers/{customer_id}/status")
 def update_customer_status(
-    customer_id: int,
     status_data: CustomerStatusUpdate,
+
+    customer_id: int= Path(gt=1, le=MAX_DATABASE_ID),
     db: Session = Depends(get_db),
     current_user: models.User = Depends(require_admin)
 ):
@@ -1270,7 +1146,7 @@ def update_customer_status(
 
 @app.delete("/customers/{customer_id}")
 def delete_customer(
-    customer_id: int,
+    customer_id: int= Path(gt=1, le=MAX_DATABASE_ID),
     db: Session = Depends(get_db),
     current_user: models.User = Depends(require_admin)
 ):
@@ -1343,3 +1219,159 @@ def delete_all_customers(
         "message": "All customers deleted successfully",
         "deleted_count": deleted_count
     }
+
+
+
+
+
+
+
+
+
+
+
+# @app.post(
+#     "/sales",
+#     response_model=SaleResponse,
+#     status_code=status.HTTP_201_CREATED
+# )
+# def create_sale(
+#     sale_data: SaleCreate,
+#     db: Session = Depends(get_db)
+# ):
+#     customer = None
+
+#     if sale_data.customer_id is not None:
+#         customer = db.query(models.Customer).filter(
+#             models.Customer.id == sale_data.customer_id
+#         ).first()
+
+#     if not customer:
+#         raise HTTPException(
+#             status_code=404,
+#             detail="Customer not found"
+#         )
+
+#     if not customer.is_active:
+#         raise HTTPException(
+#             status_code=409,
+#             detail="Customer is inactive"
+#         )
+#     # Reject repeated product IDs in one sale
+#     product_ids = [
+#         item.product_id for item in sale_data.items
+#     ]
+
+#     if len(product_ids) != len(set(product_ids)):
+#         raise HTTPException(
+#             status_code=422,
+#             detail="A product can only appear once in a sale"
+#         )
+
+#     try:
+#         # Step 1: Find and lock all requested products.
+#         # Lock in sorted order to reduce deadlock risk.
+#         products = {}
+
+#         for product_id in sorted(product_ids):
+#             product = db.query(models.Product).filter(
+#                 models.Product.id == product_id
+#             ).with_for_update().first()
+
+#             if product is None:
+#                 raise HTTPException(
+#                     status_code=404,
+#                     detail=f"Product {product_id} not found"
+#                 )
+
+#             if not product.is_active:
+#                 raise HTTPException(
+#                     status_code=409,
+#                     detail=f"Product {product_id} is inactive"
+#                 )
+
+#             products[product_id] = product
+
+#         # Step 2: Check available stock before changing anything.
+#         for item in sale_data.items:
+#             product = products[item.product_id]
+
+#             if product.stock_quantity < item.quantity:
+#                 raise HTTPException(
+#                     status_code=409,
+#                     detail=(
+#                         f"Insufficient stock for {product.name}. "
+#                         f"Available product amount : {product.stock_quantity}, "
+#                         f"You Requested : {item.quantity}"
+#                     )
+#                 )
+
+#         # Step 3: Create the sale.
+#         sale = models.Sale(total_amount=Decimal("0.00"))
+
+#         db.add(sale)
+#         db.flush()
+
+#         total_amount = Decimal("0.00")
+
+#         # Step 4: Process each product.
+#         for item in sale_data.items:
+#             product = products[item.product_id]
+
+#             previous_quantity = product.stock_quantity
+
+#             new_quantity = previous_quantity - item.quantity
+
+#             unit_price = Decimal(str(product.price))
+
+#             subtotal = unit_price * item.quantity
+
+#             total_amount += subtotal
+
+#             # Reduce product stock.
+#             product.stock_quantity = new_quantity
+
+#             # Create sale item.
+#             sale_item = models.SaleItem(
+#                 sale_id=sale.id,
+#                 product_id=product.id,
+#                 quantity=item.quantity,
+#                 unit_price=unit_price,
+#                 subtotal=subtotal
+#             )
+
+#             db.add(sale_item)
+
+#             # Record inventory movement.
+#             movement = models.InventoryMovement(
+#                 product_id=product.id,
+#                 movement_type="sale",
+#                 quantity_change=-item.quantity,
+#                 previous_quantity=previous_quantity,
+#                 new_quantity=new_quantity,
+#                 reason=f"Sale #{sale.id}"
+#             )
+
+#             db.add(movement)
+
+#         # Step 5: Save the final total.
+#         sale.total_amount = total_amount
+
+#         # Step 6: Commit all changes together.
+#         db.commit()
+
+#         db.refresh(sale)
+
+#         return sale
+
+#     except HTTPException:
+#         db.rollback()
+#         raise
+
+#     except Exception:
+#         db.rollback()
+
+#         raise HTTPException(
+#             status_code=500,
+#             detail="Could not complete the sale"
+#         )
