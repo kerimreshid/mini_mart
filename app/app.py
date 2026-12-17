@@ -15,8 +15,7 @@ from fastapi import (
 from contextlib import asynccontextmanager
 from sqlalchemy.orm import Session
 from app import schema
-from app.schema import ProductCreate,ProductResponse,ProductUpdate,StockRestock,StockCorrection,StockMovementResponse,SaleItemCreate,SaleResponse,SaleCreate,SaleItemResponse,CustomerResponse,CustomerUpdate,CustomerCreate,CustomerStatusUpdate,StaffUserResponse,StaffCreate,ProductBulkCreate
-
+from app.schema import ProductCreate, ProductReplace, ProductResponse, ProductUpdate, StockRestock, StockCorrection, StockMovementResponse, SaleItemCreate, SaleResponse, SaleCreate, SaleItemResponse, CustomerResponse, CustomerUpdate, CustomerCreate, CustomerStatusUpdate, StaffUserResponse, StaffCreate, ProductBulkCreate
 from app.security import hash_password
 
 from decimal import Decimal
@@ -314,6 +313,7 @@ def get_my_account(
 
 
 # CREATE PRODUCT
+
 @app.post(
     "/products",
     response_model=ProductResponse,
@@ -324,14 +324,35 @@ def create_product(
     db: Session = Depends(get_db),
     current_user: models.User = Depends(require_admin)
 ):
-    new_product = models.Product(**product.model_dump())
+    try:
+        new_product = models.Product(**product.model_dump())
 
-    db.add(new_product)
-    db.commit()
-    db.refresh(new_product)
+        db.add(new_product)
+        db.flush()
 
-    return new_product
+        if new_product.stock_quantity > 0:
+            opening_movement = models.InventoryMovement(
+                product_id=new_product.id,
+                movement_type="opening",
+                quantity_change=new_product.stock_quantity,
+                previous_quantity=0,
+                new_quantity=new_product.stock_quantity,
+                reason="Initial product stock"
+            )
 
+            db.add(opening_movement)
+
+        db.commit()
+        db.refresh(new_product)
+
+        return new_product
+
+    except Exception:
+        db.rollback()
+        raise HTTPException(
+            status_code=500,
+            detail="Could not create product"
+        )
 
 
 
@@ -342,29 +363,60 @@ def create_product(
 )
 def create_products_bulk(
     products: list[schema.ProductCreate] = Body(
-    min_length=1,
-    max_length=100),
+        min_length=1,
+        max_length=100
+    ),
     db: Session = Depends(get_db),
     current_user: models.User = Depends(require_admin)
 ):
-    if not products:
+    try:
+        if not products:
+            raise HTTPException(
+                status_code=400,
+                detail="Product list cannot be empty"
+            )
+
+        new_products = [
+            models.Product(**product.model_dump())
+            for product in products
+        ]
+
+        db.add_all(new_products)
+        db.flush()
+
+        opening_movements = [
+            models.InventoryMovement(
+                product_id=product.id,
+                movement_type="opening",
+                quantity_change=product.stock_quantity,
+                previous_quantity=0,
+                new_quantity=product.stock_quantity,
+                reason="Initial product stock"
+            )
+            for product in new_products
+            if product.stock_quantity > 0
+        ]
+
+        if opening_movements:
+            db.add_all(opening_movements)
+
+        db.commit()
+
+        for product in new_products:
+            db.refresh(product)
+
+        return new_products
+
+    except HTTPException:
+        db.rollback()
+        raise
+
+    except Exception:
+        db.rollback()
         raise HTTPException(
-            status_code=400,
-            detail="Product list cannot be empty"
+            status_code=500,
+            detail="Could not create products"
         )
-
-    new_products = [
-        models.Product(**product.model_dump())
-        for product in products
-    ]
-
-    db.add_all(new_products)
-    db.commit()
-
-    for product in new_products:
-        db.refresh(product)
-
-    return new_products
 
 
 
@@ -595,62 +647,84 @@ def get_low_stock_products(
 
 @app.put("/products/{product_id}", response_model=ProductResponse)
 def update_product(
-    updated_product: ProductCreate,
-
-    product_id: int= Path(gt=1, le=MAX_DATABASE_ID),
+    updated_product: ProductReplace,
+    product_id: int = Path(gt=0, le=MAX_DATABASE_ID),
     db: Session = Depends(get_db),
     current_user: models.User = Depends(require_admin)
 ):
-    product = db.query(models.Product).filter(
-        models.Product.id == product_id
-    ).first()
+    try:
+        product = db.query(models.Product).filter(
+            models.Product.id == product_id
+        ).first()
 
-    if product is None:
+        if product is None:
+            raise HTTPException(
+                status_code=404,
+                detail="Product not found"
+            )
+
+        update_data = updated_product.model_dump()
+
+        for key, value in update_data.items():
+            setattr(product, key, value)
+
+        db.commit()
+        db.refresh(product)
+
+        return product
+
+    except HTTPException:
+        db.rollback()
+        raise
+
+    except Exception:
+        db.rollback()
         raise HTTPException(
-            status_code=404,
-            detail="Product not found"
+            status_code=500,
+            detail="Could not update product"
         )
-
-    for key, value in updated_product.model_dump().items():
-        setattr(product, key, value)
-
-    db.commit()
-    db.refresh(product)
-
-    return product
 
 
 
 
 @app.patch("/products/{product_id}", response_model=ProductResponse)
 def patch_product(
-    product_id: int,
-    updated_data: ProductUpdate,
+    product_id: int = Path(gt=0, le=MAX_DATABASE_ID),
+    updated_data: ProductUpdate = ...,
     db: Session = Depends(get_db),
     current_user: models.User = Depends(require_admin)
 ):
-    
-    product = db.query(models.Product).filter(
-        models.Product.id == product_id
-    ).first()
+    try:
+        product = db.query(models.Product).filter(
+            models.Product.id == product_id
+        ).first()
 
-    if product is None:
+        if product is None:
+            raise HTTPException(
+                status_code=404,
+                detail="Product not found"
+            )
+
+        update_data = updated_data.model_dump(exclude_unset=True)
+
+        for key, value in update_data.items():
+            setattr(product, key, value)
+
+        db.commit()
+        db.refresh(product)
+
+        return product
+
+    except HTTPException:
+        db.rollback()
+        raise
+
+    except Exception:
+        db.rollback()
         raise HTTPException(
-            status_code=404,
-            detail="Product not found"
+            status_code=500,
+            detail="Could not update product"
         )
-
-    update_data = updated_data.model_dump(exclude_unset=True)
-
-
-    for key, value in update_data.items():
-        setattr(product, key, value)
-
-    db.commit()
-    db.refresh(product)
-
-    return product
-
 
 
 
