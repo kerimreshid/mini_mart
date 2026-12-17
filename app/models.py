@@ -57,13 +57,15 @@ class InventoryMovement(Base):
             name="ck_inventory_movements_quantity_consistency"
         ),
         CheckConstraint(
-            "movement_type IN ('sale', 'restock', 'correction')",
+            "movement_type IN ('sale', 'restock', 'correction', 'opening')",
             name="ck_inventory_movements_type_valid"
         ),
         CheckConstraint(
             "(movement_type = 'sale' AND quantity_change < 0) OR "
             "(movement_type = 'restock' AND quantity_change > 0) OR "
-            "(movement_type = 'correction')",
+            "(movement_type = 'correction') OR "
+            "(movement_type = 'opening' "
+            "AND previous_quantity = 0 AND quantity_change > 0)",
             name="ck_inventory_movements_direction_valid"
         ),
     )
