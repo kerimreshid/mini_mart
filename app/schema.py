@@ -65,7 +65,39 @@ class ProductCreate(BaseModel):
         return clean_optional_text(value)
 
 
+class ProductReplace(BaseModel):
+    """Require all editable product fields for PUT."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    name: str = Field(min_length=2, max_length=100)
+    category: str = Field(min_length=2, max_length=50)
+    description: str | None = Field(default=None, max_length=500)
+
+    price: Decimal = Field(
+        gt=0,
+        le=Decimal("9999999.99"),
+        max_digits=9,
+        decimal_places=2
+    )
+
+    is_active: StrictBool
+    image_url: HttpUrl | None = None
+
+    @field_validator("name", "category")
+    @classmethod
+    def validate_required_text(cls, value):
+        return clean_required_text(value)
+
+    @field_validator("description")
+    @classmethod
+    def validate_description(cls, value):
+        return clean_optional_text(value)
+
+
 class ProductUpdate(BaseModel):
+    """Allow partial product updates through PATCH."""
+
     model_config = ConfigDict(extra="forbid")
 
     name: str | None = Field(default=None, min_length=2, max_length=100)
@@ -78,12 +110,6 @@ class ProductUpdate(BaseModel):
         le=Decimal("9999999.99"),
         max_digits=9,
         decimal_places=2
-    )
-
-    stock_quantity: StrictInt | None = Field(
-        default=None,
-        ge=0,
-        le=999999
     )
 
     is_active: StrictBool | None = None
@@ -110,7 +136,6 @@ class ProductUpdate(BaseModel):
             "name",
             "category",
             "price",
-            "stock_quantity",
             "is_active"
         }
 
