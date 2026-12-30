@@ -735,13 +735,13 @@ def patch_product(
 def correct_product_stock(
     stock_data: StockCorrection,
 
-    product_id: int= Path(gt=1, le=MAX_DATABASE_ID),
+    product_id: int= Path(gt=0, le=MAX_DATABASE_ID),
     db: Session = Depends(get_db),
     current_user: models.User = Depends(require_admin)
 ):
     product = db.query(models.Product).filter(
         models.Product.id == product_id
-    ).first()
+    ).with_for_update().first()
 
     if product is None:
         raise HTTPException(
@@ -795,13 +795,13 @@ def correct_product_stock(
 def restock_product(
     stock_data: StockRestock,
 
-    product_id: int= Path(gt=1, le=MAX_DATABASE_ID),
+    product_id: int= Path(gt=0, le=MAX_DATABASE_ID),
     db: Session = Depends(get_db),
     current_user: models.User = Depends(require_admin)
 ):
     product = db.query(models.Product).filter(
         models.Product.id == product_id
-    ).first()
+    ).with_for_update().first()
 
     if product is None:
         raise HTTPException(
@@ -843,7 +843,7 @@ def restock_product(
 
 @app.delete("/products/{product_id}")
 def delete_product(
-    product_id: int= Path(gt=1, le=MAX_DATABASE_ID),
+    product_id: int= Path(gt=0, le=MAX_DATABASE_ID),
     db: Session = Depends(get_db),
     current_user: models.User = Depends(require_admin)
 ):
@@ -1046,7 +1046,7 @@ def get_sales(
     response_model=SaleResponse
 )
 def get_sale(
-    sale_id: int= Path(gt=1, le=MAX_DATABASE_ID),
+    sale_id: int= Path(gt=0, le=MAX_DATABASE_ID),
     db: Session = Depends(get_db),
     current_user: models.User = Depends(require_staff)
 ):
@@ -1144,7 +1144,7 @@ def get_customers(
 
 @app.get("/customers/{customer_id}", response_model=CustomerResponse)
 def get_customer(
-    customer_id: int= Path(gt=1, le=MAX_DATABASE_ID),
+    customer_id: int= Path(gt=0, le=MAX_DATABASE_ID),
     db: Session = Depends(get_db),
     current_user: models.User = Depends(require_staff)
 ):
@@ -1163,7 +1163,7 @@ def get_customer(
 @app.patch("/customers/{customer_id}", response_model=CustomerResponse)
 def update_customer(
     customer_data: CustomerUpdate,
-    customer_id: int= Path(gt=1, le=MAX_DATABASE_ID),
+    customer_id: int= Path(gt=0, le=MAX_DATABASE_ID),
     db: Session = Depends(get_db),
     current_user: models.User = Depends(require_admin)
 ):
@@ -1189,7 +1189,7 @@ def update_customer(
 def update_customer_status(
     status_data: CustomerStatusUpdate,
 
-    customer_id: int= Path(gt=1, le=MAX_DATABASE_ID),
+    customer_id: int= Path(gt=0, le=MAX_DATABASE_ID),
     db: Session = Depends(get_db),
     current_user: models.User = Depends(require_admin)
 ):
@@ -1220,7 +1220,7 @@ def update_customer_status(
 
 @app.delete("/customers/{customer_id}")
 def delete_customer(
-    customer_id: int= Path(gt=1, le=MAX_DATABASE_ID),
+    customer_id: int= Path(gt=0, le=MAX_DATABASE_ID),
     db: Session = Depends(get_db),
     current_user: models.User = Depends(require_admin)
 ):
